@@ -311,8 +311,9 @@ async function main(argv){
     if(argv.h || argv.help || command=="help") showHelp()
     argv.connection = argv.connection || process.env['RABBIT_CONN_STRING']
     argv.management = argv.management || process.env['MANAGEMENT_CONN_STRING']
-    var prefetch = argv.prefetch || process.env['QPS_PREFETCH']
-    prefetch = prefetch === undefined ? DEFAULT_PREFETCH : Number(prefetch)
+    //argh parses `--prefetch 0` as 0 and `--prefetch -5` as true, so neither may fall through to a default
+    var prefetch = argv.prefetch !== undefined ? argv.prefetch : process.env['QPS_PREFETCH']
+    prefetch = prefetch === undefined ? DEFAULT_PREFETCH : typeof prefetch == 'boolean' ? NaN : Number(prefetch)
     if(!argv.connection){ log('Error: --connection is required\n'); showHelp() }
     if(!argv.management){ log('Error: --management is required\n'); showHelp() }
     if(!Number.isInteger(prefetch) || prefetch < 1){ log('Error: --prefetch must be a positive integer\n'); showHelp() }

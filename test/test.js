@@ -209,18 +209,22 @@ describe('QpsExchange', function() {
         }
     })
 
-    it('command line should reject a bad --prefetch', async function(){
-        var exit = process.exit
-        process.exit = (code)=>{ throw new Error(`exit ${code}`) }
-        try{
-            await main({argv:['init'], connection:rabbitConnString, management:managementConnString, prefetch:'0', test:true})
-            assert(false, 'should have exited')
-        } catch(err){
-            assert.equal(err.message, 'exit 1')
-        } finally {
-            process.exit = exit
-        }
-    })
+    //values as argh parses them: `--prefetch 0` is 0, `--prefetch -5` is true, `--prefetch=abc` is 'abc'
+    for(let prefetch of [0, true, -5, 'abc', '0']){
+        it(`command line should reject --prefetch ${JSON.stringify(prefetch)}`, async function(){
+            var exit = process.exit
+            process.exit = (code)=>{ throw new Error(`exit ${code}`) }
+            try{
+                await main({argv:['init'], connection:rabbitConnString, management:managementConnString, prefetch:prefetch, test:true})
+            } catch(err){
+                assert.equal(err.message, 'exit 1')
+                return
+            } finally {
+                process.exit = exit
+            }
+            assert.fail('should have exited')
+        })
+    }
 
     it('should enforce qps across queues', async function(){
         var ch = exchange.ch
