@@ -40,6 +40,7 @@ options:
 
 * `--management` Rabbit management connection string. Example http://guest:guest@localhost:15672/ (REQUIRED)
 * `--connection` Rabbit connection string. See https://www.rabbitmq.com/uri-spec.html (REQUIRED)
+* `--prefetch` Unacked messages each queue's consumer may hold. Default 10, or `QPS_PREFETCH`. Set it to at least the largest `qps-batch-size` you use: queues that already exist when the exchange starts are consumed with this prefetch for good, and a batch larger than it can never fill, so it only goes out on `qps-batch-timeout`.
 
 ### Configuration headers
 
