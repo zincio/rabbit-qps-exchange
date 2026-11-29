@@ -22,12 +22,15 @@ commands:
 options:
     --management Rabbit management connection string. Example http://guest:guest@localhost:15672/ (REQUIRED)
     --connection Rabbit connection string. See https://www.rabbitmq.com/uri-spec.html (REQUIRED)
+    --prefetch   Unacked messages each queue's consumer may hold (default 10). Must be at least the largest
+                 'qps-batch-size' in use, or batches on queues that already exist at startup can never fill.
     `.trim())
     process.exit(1)
 }
 
 const MAX_LENGTH = 10000000
 const QUEUE_PREFIX = 'qps_key'
+const DEFAULT_PREFETCH = 10
 
 /**
  * Returns all the queues for a rabbit server using the management http interface
@@ -77,11 +80,12 @@ function sleep(milliseconds){
 module.exports.sleep = sleep
 
 class QpsExchange extends EventEmitter {
-    constructor({rabbitConnString, managementConnString}){
+    constructor({rabbitConnString, managementConnString, prefetch}){
         super()
         //settings
         this.rabbitConnString = rabbitConnString
         this.managementConnString = managementConnString
+        this.initialPrefetch = prefetch || DEFAULT_PREFETCH
         //state
         this._consumerTags = {} //map from queue name to consumer tag promise. Used to ensure there is only ever one consumer for a queue
         this.conn = null //rabbit connection
@@ -107,9 +111,14 @@ class QpsExchange extends EventEmitter {
         this.ch.on("close", function() {
             console.error("[AMQP] channel closed")
         })
-        await this.setPrefetch(10)
+        await this.setPrefetch(this.initialPrefetch)
     }
 
+    /**
+     * Raises the channel prefetch. Rabbit applies a prefetch only to consumers started after it is set, so this
+     * cannot help a consumer that is already running: queues consumed at startup by consumeExistingQpsQueues keep
+     * the initial prefetch for their lifetime, and a 'qps-batch-size' above it can never fill a batch there.
+     */
     async setPrefetch(prefetch){
         if(prefetch <= this.prefetch) return
         this.prefetch = prefetch
@@ -302,15 +311,21 @@ async function main(argv){
     if(argv.h || argv.help || command=="help") showHelp()
     argv.connection = argv.connection || process.env['RABBIT_CONN_STRING']
     argv.management = argv.management || process.env['MANAGEMENT_CONN_STRING']
+    //argh parses `--prefetch 0` as 0 and `--prefetch -5` as true, so neither may fall through to a default
+    var prefetch = argv.prefetch !== undefined ? argv.prefetch : process.env['QPS_PREFETCH']
+    prefetch = prefetch === undefined ? DEFAULT_PREFETCH : typeof prefetch == 'boolean' ? NaN : Number(prefetch)
     if(!argv.connection){ log('Error: --connection is required\n'); showHelp() }
     if(!argv.management){ log('Error: --management is required\n'); showHelp() }
+    if(!Number.isInteger(prefetch) || prefetch < 1){ log('Error: --prefetch must be a positive integer\n'); showHelp() }
     if(['init','start','clean'].indexOf(command)==-1){ showHelp() }
 
     //connect and stuff
     var exchange = new QpsExchange({
         rabbitConnString: argv.connection,
         managementConnString: argv.management,
+        prefetch: prefetch,
     })
+    log(`prefetch ${prefetch}`)
     exchange.on('consume', log.bind(null, 'consume'))
     exchange.on('deleteQueue', log.bind(null, 'deleteQueue'))
     exchange.on('assertQueue', log.bind(null, 'assertQueue'))

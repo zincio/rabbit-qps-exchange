@@ -166,6 +166,66 @@ describe('QpsExchange', function() {
         assert.equal(msg.content.toString(), 'content1\ncontent2') //assert content is preserved
     })
 
+    //A queue that already holds messages when the exchange starts is consumed by consumeExistingQpsQueues, before
+    //any message has been seen. Its consumer keeps the prefetch it started with: raising the channel prefetch later
+    //only affects consumers started afterwards.
+    async function startOnFullBatch(options, batchSize){
+        var ch = exchange.ch
+        await ch.assertQueue('destination_test1', {durable:false})
+        await exchange.initExchanges()
+        await ch.assertQueue('qps_key_test1', {durable:false, maxLength:10000000})
+        await ch.bindQueue('qps_key_test1', 'qps_exchange', '', {'qps-key':'test1'})
+        for(let i = 0; i < batchSize; i++){
+            await ch.publish('qps_exchange', 'destination_test1', Buffer.from(`content${i}`), {
+                headers:{'qps-key':'test1','qps-delay':'10','qps-batch-size':batchSize,'qps-batch-timeout':10*1000}
+            })
+        }
+        await sleep(200)
+        var restarted = new QpsExchange(Object.assign({managementConnString, rabbitConnString}, options))
+        await restarted.connect()
+        await restarted.consumeExistingQpsQueues()
+        return restarted
+    }
+
+    it('should send a full batch from an existing queue when prefetch covers the batch size', async function(){
+        var restarted = await startOnFullBatch({prefetch:12}, 12)
+        try{
+            var messages = await receiveXMessages(exchange.ch, 'destination_test1', 12, 2000)
+            assert.equal(messages.length, 12)
+        } finally {
+            await restarted.conn.close()
+        }
+    })
+
+    it('should not fill a batch from an existing queue larger than the default prefetch', async function(){
+        var restarted = await startOnFullBatch({}, 12)
+        try{
+            await receiveXMessages(exchange.ch, 'destination_test1', 1, 1000)
+            assert(false, 'batch should not have been sent before qps-batch-timeout')
+        } catch(err){
+            if(err instanceof assert.AssertionError) throw err
+        } finally {
+            await restarted.conn.close()
+        }
+    })
+
+    //values as argh parses them: `--prefetch 0` is 0, `--prefetch -5` is true, `--prefetch=abc` is 'abc'
+    for(let prefetch of [0, true, -5, 'abc', '0']){
+        it(`command line should reject --prefetch ${JSON.stringify(prefetch)}`, async function(){
+            var exit = process.exit
+            process.exit = (code)=>{ throw new Error(`exit ${code}`) }
+            try{
+                await main({argv:['init'], connection:rabbitConnString, management:managementConnString, prefetch:prefetch, test:true})
+            } catch(err){
+                assert.equal(err.message, 'exit 1')
+                return
+            } finally {
+                process.exit = exit
+            }
+            assert.fail('should have exited')
+        })
+    }
+
     it('should enforce qps across queues', async function(){
         var ch = exchange.ch
         await ch.assertQueue('destination_test1', {durable:false})
